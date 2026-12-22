@@ -27,8 +27,10 @@ Default server: `http://127.0.0.1:3000`.
 |---|---|---|
 | DATABASE_URL | sqlite://app.db | SQLite file |
 | JWT_SECRET | development-secret-change-in-production | JWT signing secret |
-| HOST | 127.0.0.1 | Listen host |
+| HOST | 127.0.0.1 (`0.0.0.0` on Render) | Listen host |
 | PORT | 3000 | Listen port |
+| CORS_ALLOWED_ORIGINS | unset (`*`) | Comma-separated allowed origins (supports `https://*.vercel.app`) |
+| AUTO_SEED | false | Set `true` to run idempotent seeding automatically on startup |
 
 Migrations in `migrations/` run automatically during startup and seeding.
 

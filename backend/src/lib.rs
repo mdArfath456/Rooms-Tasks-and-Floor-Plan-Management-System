@@ -5,15 +5,15 @@ use argon2::{
 use axum::{
     Json, Router,
     extract::{FromRef, Path, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use sqlx::{Pool, Sqlite, Transaction, sqlite::SqlitePoolOptions};
-use std::{collections::HashMap, sync::Arc};
-use tower_http::cors::CorsLayer;
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use uuid::Uuid;
 use validator::Validate;
 
@@ -1664,8 +1664,197 @@ async fn list_users(
     Ok(ok("Users retrieved", users))
 }
 
+async fn health() -> impl IntoResponse {
+    ok("OK", serde_json::json!({ "status": "ok" }))
+}
+
+fn normalize_origin(value: &str) -> &str {
+    value.trim().trim_end_matches('/')
+}
+
+fn parse_allowed_origins(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or("")
+        .split(',')
+        .map(normalize_origin)
+        .filter(|origin| !origin.is_empty())
+        .map(|origin| origin.to_ascii_lowercase())
+        .collect()
+}
+
+fn origin_matches(origin: &str, patterns: &[String]) -> bool {
+    let candidate = normalize_origin(origin).to_ascii_lowercase();
+    patterns.iter().any(|pattern| {
+        if pattern == &candidate {
+            return true;
+        }
+        if let Some((scheme, suffix)) = pattern.split_once("://*.") {
+            let prefix = format!("{scheme}://");
+            let dot_suffix = format!(".{suffix}");
+            if let Some(rest) = candidate.strip_prefix(&prefix)
+                && let Some(subdomain) = rest.strip_suffix(&dot_suffix)
+            {
+                return !subdomain.is_empty()
+                    && !subdomain.contains('/')
+                    && !subdomain.contains(':')
+                    && !subdomain.contains('@')
+                    && !subdomain.contains(char::is_whitespace);
+            }
+        }
+        false
+    })
+}
+
+pub fn build_cors_layer(allowed_origins: Option<&str>) -> CorsLayer {
+    let patterns = parse_allowed_origins(allowed_origins);
+    let allow_origin = if patterns.is_empty() || patterns.iter().any(|origin| origin == "*") {
+        AllowOrigin::any()
+    } else {
+        AllowOrigin::predicate(move |origin: &HeaderValue, _request_parts| {
+            origin
+                .to_str()
+                .map(|value| origin_matches(value, &patterns))
+                .unwrap_or(false)
+        })
+    };
+
+    CorsLayer::new()
+        .allow_origin(allow_origin)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
+        .max_age(Duration::from_secs(3600))
+}
+
+async fn insert_or_ignore_user(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    username: &str,
+    password: &str,
+    role: &str,
+    seat_id: Option<&str>,
+) -> Result<(), String> {
+    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username=?")
+        .bind(username)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    if exists == 0 {
+        let password_hash = hash_password(password)?;
+        sqlx::query(
+            "INSERT INTO users (id,username,password_hash,role,assigned_seat_id) VALUES (?,?,?,?,?)",
+        )
+        .bind(id)
+        .bind(username)
+        .bind(password_hash)
+        .bind(role)
+        .bind(seat_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub async fn seed_database(db: &Pool<Sqlite>) -> Result<(), String> {
+    let mut tx = db.begin().await.map_err(|e| e.to_string())?;
+
+    sqlx::query("INSERT OR IGNORE INTO rooms (id,name,description) VALUES ('room-a','Room A','Seeded project room')")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO tables (id,room_id,name) VALUES ('table-a','room-a','Table A')",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO tables (id,room_id,name) VALUES ('table-b','room-a','Table B')",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO seats (id,table_id,seat_name) VALUES ('seat-a1','table-a','A1')",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO seats (id,table_id,seat_name) VALUES ('seat-a2','table-a','A2')",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO seats (id,table_id,seat_name) VALUES ('seat-b1','table-b','B1')",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO seats (id,table_id,seat_name) VALUES ('seat-b2','table-b','B2')",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    insert_or_ignore_user(&mut tx, "admin-id", "admin", "Admin123!", "admin", None).await?;
+    insert_or_ignore_user(
+        &mut tx,
+        "user1-id",
+        "user1",
+        "User123!",
+        "user",
+        Some("seat-a1"),
+    )
+    .await?;
+    insert_or_ignore_user(
+        &mut tx,
+        "user2-id",
+        "user2",
+        "User123!",
+        "user",
+        Some("seat-b1"),
+    )
+    .await?;
+
+    sqlx::query("INSERT OR IGNORE INTO tasks (id,room_id,title,description,status,assignment_type,assigned_table_id,assigned_seat_id,created_by) VALUES ('task-group','room-a','Complete Group Assignment','Complete the table group assignment','todo','table','table-a',NULL,'admin-id')")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query("INSERT OR IGNORE INTO tasks (id,room_id,title,description,status,assignment_type,assigned_table_id,assigned_seat_id,created_by) VALUES ('task-individual','room-a','Complete Individual Assignment','Complete the individual seat assignment','todo','seat',NULL,'seat-a1','admin-id')")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query("INSERT OR IGNORE INTO subtasks (id,task_id,title,description,is_completed) VALUES ('subtask-1','task-group','Review assignment','Review all requirements',0)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query("INSERT OR IGNORE INTO subtasks (id,task_id,title,description,is_completed) VALUES ('subtask-2','task-group','Submit group work','Submit the completed work',0)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn app_router(state: AppState) -> Router {
+    let cors_origins = std::env::var("CORS_ALLOWED_ORIGINS").ok();
+    app_router_with_cors(state, cors_origins.as_deref())
+}
+
+pub fn app_router_with_cors(state: AppState, allowed_origins: Option<&str>) -> Router {
     Router::new()
+        .route("/health", get(health))
+        .route("/api/health", get(health))
         .route("/api/auth/login", post(login))
         .route("/api/me", get(me))
         .route("/api/me/tasks", get(me_tasks))
@@ -1714,5 +1903,5 @@ pub fn app_router(state: AppState) -> Router {
         .route("/api/rooms/{room_id}/kanban", get(kanban))
         .route("/api/rooms/{room_id}/floor-plan", get(floor_plan))
         .with_state(state)
-        .layer(CorsLayer::permissive())
+        .layer(build_cors_layer(allowed_origins))
 }

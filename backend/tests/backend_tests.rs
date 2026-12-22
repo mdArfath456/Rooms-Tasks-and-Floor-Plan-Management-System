@@ -3,7 +3,9 @@ use axum::{
     http::{Request, StatusCode},
 };
 use http_body_util::BodyExt;
-use rust_rooms_backend::{AppState, app_router, hash_password, init_database};
+use rust_rooms_backend::{
+    AppState, app_router, app_router_with_cors, hash_password, init_database,
+};
 use serde_json::{Value, json};
 use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 use std::sync::Arc;
@@ -461,4 +463,102 @@ async fn test_admin_creates_room_table_and_seat_through_api() {
     )
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn test_health_endpoints() {
+    let (_db, app) = setup().await;
+    for uri in ["/health", "/api/health"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let value = body_json(response).await;
+        assert_eq!(value["data"]["status"], "ok");
+    }
+}
+
+#[tokio::test]
+async fn test_cors_allowed_origins_and_preflight() {
+    let (db, _app) = setup().await;
+    let state = AppState {
+        db,
+        jwt_secret: Arc::new("test-secret".to_string()),
+    };
+    let app = app_router_with_cors(
+        state,
+        Some("https://my-app.vercel.app/, https://*.vercel.app, http://localhost:5173"),
+    );
+
+    for origin in [
+        "https://my-app.vercel.app",
+        "https://my-app-git-main.vercel.app",
+        "http://localhost:5173",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri("/api/auth/login")
+                    .header("origin", origin)
+                    .header("access-control-request-method", "POST")
+                    .header(
+                        "access-control-request-headers",
+                        "authorization, content-type",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some(origin)
+        );
+        let allowed_headers = response
+            .headers()
+            .get("access-control-allow-headers")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        assert!(allowed_headers.contains("authorization"));
+        assert!(allowed_headers.contains("content-type"));
+    }
+
+    for blocked in ["https://evil.example.com", "https://evil-vercel.app"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri("/api/auth/login")
+                    .header("origin", blocked)
+                    .header("access-control-request-method", "POST")
+                    .header("access-control-request-headers", "content-type")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            response
+                .headers()
+                .get("access-control-allow-origin")
+                .is_none(),
+            "origin {blocked} should not be allowed"
+        );
+    }
 }

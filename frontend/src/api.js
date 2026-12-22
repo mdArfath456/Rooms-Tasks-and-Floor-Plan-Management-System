@@ -1,6 +1,8 @@
 import axios from "axios";
 
-const BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:3000/api";
+const BASE_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? "/api" : "http://127.0.0.1:3000/api");
 const TOKEN_KEY = "rooms_token";
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
