@@ -1,0 +1,13 @@
+.users-panel .panel-heading { margin-bottom: 7px; }
+.user-list { display: grid; }
+.user-row { display: flex; justify-content: space-between; gap: 18px; align-items: center; padding: 15px 0; border-top: 1px solid #f1f5f9; }
+.user-row-person { display: flex; min-width: 0; gap: 10px; align-items: center; }
+.user-row-person .user-avatar { width: 38px; height: 38px; }
+.user-row-person > div { display: grid; min-width: 0; gap: 4px; }
+.user-row-person strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.user-row-person small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.user-assignment-form { display: flex; width: min(100%, 500px); gap: 8px; align-items: center; }
+.user-assignment-form select { min-width: 0; min-height: 38px; font-size: 11px; }
+.user-assignment-form .button { min-height: 38px; }
+@media (max-width: 680px) { .user-row { align-items: flex-start; flex-direction: column; } .user-assignment-form { width: 100%; } .user-assignment-form .button { white-space: normal; } }
+@media (max-width: 420px) { .user-assignment-form { align-items: stretch; flex-direction: column; } }

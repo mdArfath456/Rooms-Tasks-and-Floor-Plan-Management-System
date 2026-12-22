@@ -1,0 +1,27 @@
+.kanban-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; align-items: start; }
+.kanban-column { min-width: 0; padding: 13px; background: #f1f5f9; border: 1px solid #e8edf3; border-radius: 10px; }
+.kanban-column-heading { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 12px; }
+.kanban-column-heading > div { display: flex; align-items: center; gap: 8px; }
+.kanban-column-heading h2 { margin: 0; font-size: 12px; font-weight: 700; }
+.column-dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot-todo { background: #94a3b8; }
+.dot-in_progress { background: #f59e0b; }
+.dot-done { background: #22c55e; }
+.column-count { display: grid; min-width: 23px; height: 23px; place-items: center; padding: 0 6px; color: #475569; background: #fff; border: 1px solid var(--line); border-radius: 99px; font-size: 10px; font-weight: 650; }
+.kanban-cards { display: grid; gap: 9px; }
+.kanban-card { min-width: 0; padding: 14px; background: #fff; border: 1px solid var(--line); border-radius: 9px; }
+.kanban-card-top { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+.kanban-task-title { display: block; margin-top: 11px; font-size: 12px; font-weight: 700; line-height: 1.45; }
+.kanban-task-title:hover { color: var(--blue); }
+.kanban-description { display: -webkit-box; overflow: hidden; margin: 6px 0 10px; color: var(--muted); font-size: 10px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.kanban-assignee { display: flex; gap: 6px; align-items: center; margin: 11px 0 13px; color: #475569; font-size: 10px; }
+.assignee-dot { width: 6px; height: 6px; background: #60a5fa; border-radius: 50%; }
+.kanban-progress-head { display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--muted); font-size: 9px; }
+.kanban-progress-head strong { color: #475569; font-size: 9px; }
+.kanban-progress { height: 5px; overflow: hidden; background: #e2e8f0; border-radius: 99px; }
+.kanban-progress span { display: block; height: 100%; background: #22c55e; border-radius: 99px; }
+.kanban-card-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 13px; padding-top: 10px; border-top: 1px solid #f1f5f9; }
+.kanban-card-footer select { width: auto; min-height: 29px; max-width: 117px; padding: 4px 22px 4px 7px; color: #475569; border: 1px solid var(--line); font-size: 9px; }
+.kanban-empty { padding: 25px 10px; color: var(--muted); border: 1px dashed #cbd5e1; border-radius: 8px; font-size: 10px; text-align: center; }
+@media (max-width: 950px) { .kanban-board { grid-template-columns: 1fr; } .kanban-column { padding: 13px; } .kanban-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 540px) { .kanban-cards { grid-template-columns: 1fr; } }

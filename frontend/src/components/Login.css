@@ -1,0 +1,12 @@
+.login-page { display: grid; min-height: 100vh; place-items: center; padding: 26px; background: var(--page); }
+.login-panel { width: min(100%, 410px); padding: 38px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.login-panel .brand-mark { margin-bottom: 25px; }
+.login-panel .eyebrow { margin-bottom: 8px; }
+.login-panel h1 { margin: 0; font-size: 27px; letter-spacing: -.04em; }
+.login-intro { margin: 9px 0 25px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.login-form { display: grid; gap: 9px; }
+.login-form label { margin-top: 5px; font-size: 12px; font-weight: 650; }
+.login-form input { min-height: 44px; }
+.login-submit { width: 100%; margin-top: 10px; min-height: 43px; }
+.login-footnote { margin: 21px 0 0; color: #94a3b8; font-size: 11px; line-height: 1.5; text-align: center; }
+@media (max-width: 480px) { .login-panel { padding: 28px 22px; } }

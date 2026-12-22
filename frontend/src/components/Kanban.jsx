@@ -1,100 +1,86 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { Link, useOutletContext } from "react-router-dom";
 import { api } from "../api.js";
+import LoadingState from "./LoadingState.jsx";
+import StatusBadge from "./StatusBadge.jsx";
+import { EmptyMessage } from "../pages/Dashboard.jsx";
+import { getErrorMessage, STATUSES } from "../utils.js";
+import "./Kanban.css";
 
-const COLUMNS = [
-  { key: "todo", title: "To do" },
-  { key: "in_progress", title: "In progress" },
-  { key: "done", title: "Done" },
-];
-
-function TaskCard({ task, version, onChanged, onError }) {
-  const [subtasks, setSubtasks] = useState([]);
+export default function Kanban() {
+  const { roomId, version, refresh } = useOutletContext();
+  const [board, setBoard] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busyTask, setBusyTask] = useState("");
 
   useEffect(() => {
-    api("GET", `/tasks/${task.id}/subtasks`).then(setSubtasks).catch(() => setSubtasks([]));
-  }, [task.id, version]);
+    let active = true;
+    if (!roomId) {
+      setBoard(null);
+      setLoading(false);
+      return () => { active = false; };
+    }
+    setLoading(true);
+    api("GET", `/rooms/${roomId}/kanban`)
+      .then((data) => { if (active) { setBoard(data); setError(""); } })
+      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [roomId, version]);
 
-  async function move(status) {
+  async function moveTask(task, status) {
+    setBusyTask(task.id);
     try {
       await api("POST", `/tasks/${task.id}/status`, { status });
-      onChanged();
-    } catch (e) {
-      onError(e.message);
+      setError("");
+      refresh();
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setBusyTask("");
     }
   }
 
-  async function toggle(subtask) {
-    try {
-      await api("POST", `/subtasks/${subtask.id}/complete`, { completed: !subtask.is_completed });
-      onChanged();
-    } catch (e) {
-      onError(e.message);
-    }
-  }
+  if (loading) return <LoadingState label="Loading Kanban board..." />;
+  if (!board) return <div className="page-stack">{error && <div className="alert alert-error" role="alert">{error}</div>}<EmptyMessage title="No room selected" detail="Choose a room from the header to view its tasks." /></div>;
 
-  const { total, completed, percentage } = task.subtask_progress;
   return (
-    <article className="card task">
-      <h3>{task.title}</h3>
-      {task.description && <p className="muted">{task.description}</p>}
-      <p className="badge">
-        {task.assignment.type === "table" ? "Table" : "Seat"}: {task.assignment.name}
-      </p>
-      <div className="progress" aria-label={`${completed} of ${total} subtasks done`}>
-        <div style={{ width: `${percentage}%` }} />
+    <div className="page-stack">
+      <div className="page-heading">
+        <div><p className="eyebrow">TEAM WORKFLOW</p><h1>Kanban board</h1><p className="page-subtitle">Track authorized work from start to completion.</p></div>
       </div>
-      <small>{completed}/{total} subtasks ({percentage}%)</small>
-      {subtasks.length > 0 && (
-        <ul className="subtasks">
-          {subtasks.map((s) => (
-            <li key={s.id}>
-              <label>
-                <input type="checkbox" checked={!!s.is_completed} onChange={() => toggle(s)} />
-                {s.title}
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="moves">
-        {COLUMNS.filter((c) => c.key !== task.status).map((c) => (
-          <button key={c.key} onClick={() => move(c.key)}>Move to {c.title}</button>
-        ))}
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      <div className="kanban-board">
+        {STATUSES.map((column) => {
+          const items = board[column.key] || [];
+          return (
+            <section className={`kanban-column column-${column.key}`} key={column.key} aria-label={`${column.label} tasks`}>
+              <div className="kanban-column-heading"><div><span className={`column-dot dot-${column.key}`} /><h2>{column.label}</h2></div><span className="column-count">{items.length}</span></div>
+              <div className="kanban-cards">
+                {items.map((task) => (
+                  <article className="kanban-card" key={task.id}>
+                    <div className="kanban-card-top"><span className="assignment-label">{task.assignment.type === "table" ? "Group task" : "Individual"}</span><StatusBadge status={task.status} /></div>
+                    <Link className="kanban-task-title" to={`/tasks/${task.id}`}>{task.title}</Link>
+                    {task.description && <p className="kanban-description">{task.description}</p>}
+                    <div className="kanban-assignee"><span className="assignee-dot" />{task.assignment.name}</div>
+                    <div className="kanban-progress-head"><span>Subtasks</span><strong>{task.subtask_progress.completed}/{task.subtask_progress.total}</strong></div>
+                    <div className="kanban-progress" aria-label={`${task.subtask_progress.percentage}% subtasks complete`}><span style={{ width: `${task.subtask_progress.percentage}%` }} /></div>
+                    <div className="kanban-card-footer">
+                      <Link className="text-link" to={`/tasks/${task.id}`}>Open details</Link>
+                      <select aria-label={`Move ${task.title}`} value="" disabled={busyTask === task.id} onChange={(event) => moveTask(task, event.target.value)}>
+                        <option value="">Move to...</option>
+                        {STATUSES.filter((item) => item.key !== task.status).map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+                      </select>
+                    </div>
+                  </article>
+                ))}
+                {items.length === 0 && <div className="kanban-empty">No tasks in this column.</div>}
+              </div>
+            </section>
+          );
+        })}
       </div>
-    </article>
-  );
-}
-
-export default function Kanban({ roomId, version, onChanged }) {
-  const [board, setBoard] = useState(null);
-  const [error, setError] = useState("");
-
-  const load = useCallback(() => {
-    api("GET", `/rooms/${roomId}/kanban`)
-      .then((data) => {
-        setBoard(data);
-        setError("");
-      })
-      .catch((e) => setError(e.message));
-  }, [roomId]);
-
-  useEffect(load, [load, version]);
-
-  if (!board) return <p>{error || "Loading board..."}</p>;
-  return (
-    <>
-      {error && <p className="error" role="alert">{error}</p>}
-      <div className="board">
-        {COLUMNS.map((c) => (
-          <section key={c.key} className="column" aria-label={c.title}>
-            <h2>{c.title} <span className="count">{board[c.key].length}</span></h2>
-            {board[c.key].map((task) => (
-              <TaskCard key={task.id} task={task} version={version} onChanged={onChanged} onError={setError} />
-            ))}
-            {board[c.key].length === 0 && <p className="muted">No tasks</p>}
-          </section>
-        ))}
-      </div>
-    </>
+    </div>
   );
 }

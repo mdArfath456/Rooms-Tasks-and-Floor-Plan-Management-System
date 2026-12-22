@@ -1,0 +1,47 @@
+.floor-overview { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 20px; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+.floor-total { display: grid; gap: 4px; }
+.floor-total strong { font-size: 24px; letter-spacing: -.04em; }
+.floor-total span { color: var(--muted); font-size: 11px; }
+.summary-counts { display: flex; align-items: center; gap: 12px; }
+.summary-counts > span { display: grid; gap: 4px; justify-items: center; min-width: 50px; }
+.summary-counts b { display: grid; min-width: 27px; height: 24px; place-items: center; padding: 0 7px; color: #475569; background: #f1f5f9; border-radius: 99px; font-size: 10px; }
+.summary-counts small { color: var(--muted); font-size: 9px; white-space: nowrap; }
+.summary-todo b { color: #475569; background: #f1f5f9; }
+.summary-progress b { color: #92400e; background: #fef3c7; }
+.summary-done b { color: #166534; background: #dcfce7; }
+.summary-counts-compact { gap: 5px; }
+.summary-counts-compact > span { min-width: 0; }
+.summary-counts-compact b { min-width: 23px; height: 21px; padding: 0 5px; }
+.floor-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(275px, .8fr); gap: 16px; align-items: start; }
+.floor-tables { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.floor-table { min-width: 0; padding: 16px; }
+.floor-table-header { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; padding: 0 0 13px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid #f1f5f9; border-radius: 0; }
+.floor-table-header:hover .table-title strong { color: var(--blue); }
+.table-icon { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; color: var(--blue); background: #eff6ff; border-radius: 8px; font-size: 16px; }
+.table-title, .seat-title { display: grid; min-width: 0; gap: 3px; }
+.table-title { flex: 1 1 auto; }
+.table-title strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.table-title small, .seat-title small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.floor-seats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 12px; }
+.floor-seat { display: flex; min-width: 0; min-height: 57px; align-items: center; gap: 7px; padding: 8px; text-align: left; background: #f8fafc; border: 1px solid #f1f5f9; border-radius: 8px; }
+.floor-seat:hover { background: #f1f5f9; border-color: #cbd5e1; }
+.floor-selected { background: #eff6ff !important; border-color: #93c5fd !important; }
+.seat-icon { color: #64748b; font-size: 14px; }
+.seat-title { flex: 1 1 auto; }
+.seat-title strong { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.floor-seat .summary-counts-compact { gap: 3px; }
+.floor-seat .summary-counts-compact b { min-width: 19px; height: 18px; font-size: 9px; }
+.floor-empty-seats { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 11px; }
+.floor-task-panel { position: sticky; top: 16px; min-width: 0; }
+.floor-task-panel .panel-heading { margin-bottom: 9px; }
+.floor-task-panel .panel-heading .eyebrow { margin-bottom: 5px; }
+.floor-task-panel .panel-heading h2 { overflow-wrap: anywhere; line-height: 1.4; }
+.floor-task-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.floor-task-list li { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid #f1f5f9; }
+.floor-task-title { font-size: 12px; font-weight: 650; }
+.floor-task-title:hover { color: var(--blue); }
+.floor-task-list li p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.floor-task-type { color: var(--muted); font-size: 10px; }
+@media (max-width: 1100px) { .floor-layout { grid-template-columns: minmax(0, 1fr); } .floor-task-panel { position: static; } }
+@media (max-width: 740px) { .floor-tables { grid-template-columns: 1fr; } }
+@media (max-width: 500px) { .floor-overview { align-items: flex-start; flex-direction: column; } .summary-counts { gap: 8px; } .summary-counts > span { min-width: 48px; } .floor-table { padding: 13px; } .floor-seats { grid-template-columns: 1fr; } .floor-seat { min-height: 55px; } }

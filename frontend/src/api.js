@@ -1,29 +1,40 @@
-const BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:3000/api";
-const KEY = "rooms_token";
+import axios from "axios";
 
-export const getToken = () => sessionStorage.getItem(KEY);
-export const setToken = (token) =>
-  token ? sessionStorage.setItem(KEY, token) : sessionStorage.removeItem(KEY);
+const BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:3000/api";
+const TOKEN_KEY = "rooms_token";
+
+export const getToken = () => localStorage.getItem(TOKEN_KEY);
+export const setToken = (token) => {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+};
+
+const client = axios.create({
+  baseURL: BASE_URL,
+  headers: { "Content-Type": "application/json" },
+});
+
+client.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
 
 export async function api(method, path, body) {
-  const headers = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  let response;
   try {
-    response = await fetch(`${BASE}${path}`, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw new Error("Cannot reach the backend. Is it running on port 3000?");
-  }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.success === false) {
-    const error = new Error(data.message || `Request failed (${response.status})`);
-    error.status = response.status;
+    const response = await client.request({ method, url: path, data: body });
+    return response.data.data;
+  } catch (error) {
+    if (error.response) {
+      const requestError = new Error(
+        error.response.data?.message || `Request failed (${error.response.status})`,
+      );
+      requestError.status = error.response.status;
+      throw requestError;
+    }
+    if (error.request) {
+      throw new Error("Cannot reach the backend. Check that the Rust API is running.");
+    }
     throw error;
   }
-  return data.data;
 }
