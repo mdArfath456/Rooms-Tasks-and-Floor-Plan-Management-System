@@ -25,4 +25,4 @@ services:
         value: info
 
       - key: CORS_ALLOWED_ORIGINS
-        value: https://YOUR-VERCEL-APP.vercel.app,http://localhost:5173
+        value: https://rooms-tasks-and-floor-plan-manageme.vercel.app
