@@ -5,26 +5,24 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    # Free tier works out of the box with AUTO_SEED=true, though SQLite resets on redeploy/restart.
-    # For persistent SQLite storage, switch plan to starter and uncomment the disk block below.
     plan: free
     healthCheckPath: /health
-    # disk:
-    #   name: sqlite-data
-    #   mountPath: /app/data
-    #   sizeGB: 1
+
     envVars:
       - key: HOST
         value: "0.0.0.0"
+
       - key: DATABASE_URL
         value: sqlite:///app/data/app.db
+
       - key: JWT_SECRET
         generateValue: true
+
       - key: AUTO_SEED
         value: "true"
+
       - key: RUST_LOG
         value: info
-      # Replace with your deployed Vercel domain. Remove https://*.vercel.app once finalized
-      # if you do not need preview-deployment access.
+
       - key: CORS_ALLOWED_ORIGINS
-        value: https://YOUR-VERCEL-APP.vercel.app,https://*.vercel.app,http://localhost:5173
+        value: https://YOUR-VERCEL-APP.vercel.app,http://localhost:5173
