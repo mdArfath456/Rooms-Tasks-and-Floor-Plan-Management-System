@@ -44,8 +44,14 @@ async fn main() {
         .await
         .expect("Database initialization failed");
     if auto_seed {
-        seed_database(&db).await.expect("Database seeding failed");
-        tracing::info!("AUTO_SEED enabled: database seed ensured");
+        match seed_database(&db).await {
+            Ok(()) => tracing::info!("AUTO_SEED enabled: database seed ensured"),
+            Err(error) => tracing::error!(
+                "AUTO_SEED enabled but database seeding was skipped: {error}. \
+                 Set SEED_ADMIN_PASSWORD, SEED_USER1_PASSWORD, and SEED_USER2_PASSWORD \
+                 before enabling AUTO_SEED."
+            ),
+        }
     }
 
     match cors_origins.as_deref().map(str::trim) {
