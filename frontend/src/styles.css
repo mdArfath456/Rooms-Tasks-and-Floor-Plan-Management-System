@@ -48,22 +48,29 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   width: 244px;
   flex-direction: column;
   padding: 22px 14px 14px;
-  background: var(--surface);
-  border-right: 1px solid var(--line);
+  color: #e5e7eb;
+  background: linear-gradient(180deg,#111827 0%,#172554 100%);
+  border-right: 1px solid #1e293b;
 }
 .sidebar-brand { display: flex; gap: 11px; align-items: center; padding: 0 9px 26px; }
 .sidebar-brand > span:last-child, .sidebar-user, .topbar-user > div:last-child { display: grid; gap: 2px; }
 .sidebar-brand strong { font-size: 15px; letter-spacing: -.02em; }
+.sidebar-brand strong { color:#fff; }
+.sidebar-brand small { color:#a5b4fc !important; }
 .sidebar-brand small, .sidebar-user small, .topbar-user small { color: var(--muted); font-size: 12px; }
 .brand-mark { display: grid; width: 42px; height: 42px; place-items: center; color: #fff; background: var(--blue); border-radius: 11px; font-size: 19px; font-weight: 750; }
 .brand-mark-small { width: 36px; height: 36px; border-radius: 9px; font-size: 16px; }
 .nav-caption { margin: 0 10px 9px; color: #94a3b8; font-size: 10px; font-weight: 700; letter-spacing: .11em; }
 .side-nav { display: grid; gap: 4px; }
-.nav-link { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 11px; color: #475569; border-radius: 8px; font-size: 13px; font-weight: 550; }
-.nav-link:hover { color: var(--ink); background: #f8fafc; }
-.nav-link-active, .nav-link-active:hover { color: var(--blue); background: #eff6ff; }
+.nav-link { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 11px; color: #cbd5e1; border-radius: 8px; font-size: 13px; font-weight: 550; }
+.nav-link:hover { color: #fff; background: rgba(255,255,255,.07); }
+.nav-link-active, .nav-link-active:hover { color: #fff; background: linear-gradient(90deg,#4f46e5,#6366f1); }
 .nav-icon { width: 18px; height: 18px; flex: 0 0 auto; }
 .sidebar-footer { display: flex; gap: 10px; align-items: center; margin-top: auto; padding: 13px 5px 2px; border-top: 1px solid var(--line); }
+.sidebar-footer { border-top-color:rgba(255,255,255,.09); }
+.sidebar-user strong { color:#fff; }
+.sidebar-user small { color:#a5b4fc !important; }
+.logout-button { color:#cbd5e1; }
 .user-avatar { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; color: #1d4ed8; background: #dbeafe; border-radius: 50%; font-size: 13px; font-weight: 700; }
 .sidebar-user { min-width: 0; }
 .sidebar-user strong, .topbar-user strong { overflow: hidden; max-width: 130px; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

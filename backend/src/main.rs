@@ -14,6 +14,12 @@ async fn main() {
         std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://app.db".to_string());
     let jwt_secret = std::env::var("JWT_SECRET")
         .unwrap_or_else(|_| "development-secret-change-in-production".to_string());
+    if std::env::var("RENDER").is_ok()
+        && (jwt_secret.len() < 32
+            || jwt_secret == "development-secret-change-in-production")
+    {
+        panic!("JWT_SECRET must be set to at least 32 random characters in production");
+    }
     let host = std::env::var("HOST").unwrap_or_else(|_| {
         if std::env::var("RENDER").is_ok() {
             "0.0.0.0".to_string()

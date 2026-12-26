@@ -21,6 +21,15 @@ services:
       - key: AUTO_SEED
         value: "true"
 
+      - key: SEED_ADMIN_PASSWORD
+        generateValue: true
+
+      - key: SEED_USER1_PASSWORD
+        generateValue: true
+
+      - key: SEED_USER2_PASSWORD
+        generateValue: true
+
       - key: RUST_LOG
         value: info
 

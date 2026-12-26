@@ -1,0 +1,28 @@
+.roomflow-stat-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.room-utilization-list { display:grid; gap:12px; }
+.room-utilization-list article { display:grid; grid-template-columns:minmax(160px,220px) 1fr 48px; gap:14px; align-items:center; }
+.room-utilization-list article > div:first-child { display:grid; gap:4px; }
+.room-utilization-list small { color:#64748b; font-size:11px; }
+.room-utilization-list b { text-align:right; font-size:12px; }
+.occupancy-track { height:8px; overflow:hidden; background:#eef2ff; border-radius:99px; }
+.occupancy-track span { display:block; height:100%; background:linear-gradient(90deg,#4f46e5,#7c3aed); border-radius:99px; }
+.roomflow-two-column { display:grid; grid-template-columns:minmax(260px,360px) 1fr; gap:18px; }
+.team-create { display:grid; align-content:start; gap:12px; }
+.team-create label { display:grid; gap:7px; color:#475569; font-size:12px; font-weight:650; }
+.team-list { display:grid; gap:8px; }
+.team-list article { display:grid; grid-template-columns:42px 1fr auto; gap:11px; align-items:center; min-height:64px; padding:8px 10px; border:1px solid #e2e8f0; border-radius:10px; }
+.team-list article > div:nth-child(2) { display:grid; gap:4px; }
+.team-list small { color:#64748b; }
+.team-avatar { display:grid; width:42px; height:42px; place-items:center; color:#4338ca; background:#eef2ff; border-radius:10px; font-size:12px; font-weight:800; }
+.notification-list { padding:8px; }
+.notification-row { display:grid; width:100%; grid-template-columns:12px 1fr; gap:10px; align-items:start; padding:13px 12px; text-align:left; border:0; border-bottom:1px solid #eef2f7; border-radius:8px; background:transparent; }
+.notification-row:last-child { border-bottom:0; }
+.notification-row:hover { background:#f8fafc; }
+.notification-row > div { display:grid; gap:4px; }
+.notification-row p { margin:0; color:#475569; font-size:12px; }
+.notification-row small { color:#94a3b8; }
+.notification-unread { background:#f8f7ff; }
+.notification-dot { width:7px; height:7px; margin-top:5px; border-radius:50%; background:#cbd5e1; }
+.notification-unread .notification-dot { background:#4f46e5; }
+@media(max-width:780px){ .roomflow-stat-grid{grid-template-columns:1fr 1fr}.roomflow-two-column{grid-template-columns:1fr}.room-utilization-list article{grid-template-columns:minmax(130px,180px) 1fr 42px}}
+@media(max-width:480px){ .roomflow-stat-grid{grid-template-columns:1fr}.room-utilization-list article{grid-template-columns:1fr 42px}.occupancy-track{grid-row:2;grid-column:1/3}}

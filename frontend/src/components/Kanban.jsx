@@ -13,6 +13,9 @@ export default function Kanban() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyTask, setBusyTask] = useState("");
+  const [draggedTaskId, setDraggedTaskId] = useState("");
+  const [dragOverStatus, setDragOverStatus] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -30,16 +33,55 @@ export default function Kanban() {
   }, [roomId, version]);
 
   async function moveTask(task, status) {
+    if (!task || task.status === status) return;
+    const snapshot = board ? JSON.parse(JSON.stringify(board)) : null;
+    const sourceStatus = task.status;
+
+    setBoard((current) => {
+      if (!current) return current;
+      const next = {
+        todo: [...(current.todo || [])],
+        in_progress: [...(current.in_progress || [])],
+        done: [...(current.done || [])],
+      };
+      Object.keys(next).forEach((key) => {
+        next[key] = next[key].filter((item) => item.id !== task.id);
+      });
+      next[status] = [{ ...task, status }, ...next[status]];
+      return next;
+    });
+
     setBusyTask(task.id);
     try {
       await api("POST", `/tasks/${task.id}/status`, { status });
       setError("");
+      setNotice(status === "done" && sourceStatus !== "done" ? "Task completed successfully." : "");
       refresh();
     } catch (requestError) {
+      if (snapshot) setBoard(snapshot);
       setError(getErrorMessage(requestError));
+      setNotice("");
     } finally {
       setBusyTask("");
+      setDraggedTaskId("");
+      setDragOverStatus("");
     }
+  }
+
+  function startDrag(event, task) {
+    setDraggedTaskId(task.id);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", task.id);
+  }
+
+  function dropTask(event, status) {
+    event.preventDefault();
+    const taskId = event.dataTransfer.getData("text/plain") || draggedTaskId;
+    const task = ["todo", "in_progress", "done"]
+      .flatMap((key) => board?.[key] || [])
+      .find((item) => item.id === taskId);
+    setDragOverStatus("");
+    if (task) moveTask(task, status);
   }
 
   if (loading) return <LoadingState label="Loading Kanban board..." />;
@@ -51,15 +93,41 @@ export default function Kanban() {
         <div><p className="eyebrow">TEAM WORKFLOW</p><h1>Kanban board</h1><p className="page-subtitle">Track authorized work from start to completion.</p></div>
       </div>
       {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {notice && <div className="alert alert-success kanban-notice" role="status">{notice}</div>}
       <div className="kanban-board">
         {STATUSES.map((column) => {
           const items = board[column.key] || [];
           return (
-            <section className={`kanban-column column-${column.key}`} key={column.key} aria-label={`${column.label} tasks`}>
+            <section
+              className={`kanban-column column-${column.key}${dragOverStatus === column.key ? " kanban-column-dragover" : ""}`}
+              key={column.key}
+              aria-label={`${column.label} tasks`}
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setDragOverStatus(column.key);
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setDragOverStatus("");
+              }}
+              onDrop={(event) => dropTask(event, column.key)}
+            >
               <div className="kanban-column-heading"><div><span className={`column-dot dot-${column.key}`} /><h2>{column.label}</h2></div><span className="column-count">{items.length}</span></div>
               <div className="kanban-cards">
                 {items.map((task) => (
-                  <article className="kanban-card" key={task.id}>
+                  <article
+                    className={`kanban-card${draggedTaskId === task.id ? " kanban-card-dragging" : ""}`}
+                    key={task.id}
+                    draggable={busyTask !== task.id}
+                    onDragStart={(event) => startDrag(event, task)}
+                    onDragEnd={() => {
+                      setDraggedTaskId("");
+                      setDragOverStatus("");
+                    }}
+                  >
                     <div className="kanban-card-top"><span className="assignment-label">{task.assignment.type === "table" ? "Group task" : "Individual"}</span><StatusBadge status={task.status} /></div>
                     <Link className="kanban-task-title" to={`/tasks/${task.id}`}>{task.title}</Link>
                     {task.description && <p className="kanban-description">{task.description}</p>}
@@ -68,10 +136,20 @@ export default function Kanban() {
                     <div className="kanban-progress" aria-label={`${task.subtask_progress.percentage}% subtasks complete`}><span style={{ width: `${task.subtask_progress.percentage}%` }} /></div>
                     <div className="kanban-card-footer">
                       <Link className="text-link" to={`/tasks/${task.id}`}>Open details</Link>
-                      <select aria-label={`Move ${task.title}`} value="" disabled={busyTask === task.id} onChange={(event) => moveTask(task, event.target.value)}>
-                        <option value="">Move to...</option>
-                        {STATUSES.filter((item) => item.key !== task.status).map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
-                      </select>
+                      <div className="kanban-status-actions" aria-label={`Move ${task.title}`}>
+                        {STATUSES.filter((item) => item.key !== task.status).map((item) => (
+                          <button
+                            type="button"
+                            className="kanban-status-button"
+                            key={item.key}
+                            disabled={busyTask === task.id}
+                            onClick={() => moveTask(task, item.key)}
+                            aria-label={`Move ${task.title} to ${item.label}`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </article>
                 ))}

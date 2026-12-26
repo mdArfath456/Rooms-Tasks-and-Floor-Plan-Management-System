@@ -487,6 +487,103 @@ async fn test_health_endpoints() {
 }
 
 #[tokio::test]
+async fn test_admin_user_create_duplicate_and_reset_password() {
+    let (db, app) = setup().await;
+    let token = login(&app, "admin", "Admin123!").await;
+    let create = app.clone().oneshot(
+        Request::builder().method("POST").uri("/api/users")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({
+                "username":"newperson",
+                "password":"StrongPass123!",
+                "full_name":"New Person",
+                "email":"newperson@example.com",
+                "department":"Operations",
+                "role":"user"
+            }).to_string())).unwrap()
+    ).await.unwrap();
+    assert_eq!(create.status(), StatusCode::OK);
+    let created = body_json(create).await;
+    let user_id = created["data"]["id"].as_str().unwrap();
+
+    let duplicate = app.clone().oneshot(
+        Request::builder().method("POST").uri("/api/users")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({
+                "username":"newperson","password":"StrongPass123!","role":"user"
+            }).to_string())).unwrap()
+    ).await.unwrap();
+    assert_eq!(duplicate.status(), StatusCode::BAD_REQUEST);
+
+    let reset = app.oneshot(
+        Request::builder().method("POST").uri(format!("/api/users/{user_id}/reset-password"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"password":"AnotherPass123!"}).to_string())).unwrap()
+    ).await.unwrap();
+    assert_eq!(reset.status(), StatusCode::OK);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id=?").bind(user_id).fetch_one(&db).await.unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn test_security_password_policy_and_unique_seat() {
+    let (_db, app) = setup().await;
+    let token = login(&app, "admin", "Admin123!").await;
+    let weak = app.clone().oneshot(
+        Request::builder().method("POST").uri("/api/users")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({
+                "username":"weakuser","password":"Password123","role":"user"
+            }).to_string())).unwrap()
+    ).await.unwrap();
+    assert_eq!(weak.status(), StatusCode::BAD_REQUEST);
+
+    let duplicate_seat = app.oneshot(
+        Request::builder().method("POST").uri("/api/users")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({
+                "username":"duplicate-seat","password":"StrongPass123!","role":"user","assigned_seat_id":"seat-a1"
+            }).to_string())).unwrap()
+    ).await.unwrap();
+    assert_eq!(duplicate_seat.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_occupancy_search_and_team_api() {
+    let (_db, app) = setup().await;
+    let token = login(&app, "admin", "Admin123!").await;
+
+    let occupancy = app.clone().oneshot(
+        Request::builder().method("GET").uri("/api/occupancy")
+            .header("authorization", format!("Bearer {token}")).body(Body::empty()).unwrap()
+    ).await.unwrap();
+    assert_eq!(occupancy.status(), StatusCode::OK);
+    let occupancy_json = body_json(occupancy).await;
+    assert_eq!(occupancy_json["data"]["total_seats"], 2);
+
+    let team = app.clone().oneshot(
+        Request::builder().method("POST").uri("/api/teams")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"name":"Operations","description":"Workspace operations"}).to_string())).unwrap()
+    ).await.unwrap();
+    assert_eq!(team.status(), StatusCode::OK);
+
+    let search = app.oneshot(
+        Request::builder().method("GET").uri("/api/search?q=Room")
+            .header("authorization", format!("Bearer {token}")).body(Body::empty()).unwrap()
+    ).await.unwrap();
+    assert_eq!(search.status(), StatusCode::OK);
+    let search_json = body_json(search).await;
+    assert!(!search_json["data"]["rooms"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn test_cors_allowed_origins_and_preflight() {
     let (db, _app) = setup().await;
     let state = AppState {

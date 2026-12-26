@@ -13,6 +13,7 @@ export default function Dashboard() {
   const [tasks, setTasks] = useState([]);
   const [users, setUsers] = useState([]);
   const [seatLabel, setSeatLabel] = useState("");
+  const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -30,6 +31,15 @@ export default function Dashboard() {
       })
       .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
       .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [user.role, version]);
+
+  useEffect(() => {
+    if (user.role !== "admin") return undefined;
+    let active = true;
+    api("GET", "/analytics")
+      .then((data) => { if (active) setAnalytics(data); })
+      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); });
     return () => { active = false; };
   }, [user.role, version]);
 
@@ -72,10 +82,10 @@ export default function Dashboard() {
 
       {user.role === "admin" ? (
         <section className="stat-grid" aria-label="Workspace statistics">
-          <StatCard label="Total rooms" value={rooms.length} detail="Available in your workspace" icon="R" />
-          <StatCard label="Team members" value={users.filter((item) => item.role === "user").length} detail="Regular user accounts" icon="U" />
-          <StatCard label="Total tasks" value={summary.total} detail={`${summary.done} completed`} icon="T" />
-          <StatCard label="In progress" value={summary.in_progress} detail={`${summary.todo} waiting to start`} icon="↗" />
+          <StatCard label="Total rooms" value={analytics?.rooms ?? rooms.length} detail="Available in your workspace" icon="R" />
+          <StatCard label="Occupied seats" value={analytics?.occupied_seats ?? 0} detail={`${analytics?.available_seats ?? 0} seats available`} icon="U" />
+          <StatCard label="Total tasks" value={analytics?.tasks?.total ?? summary.total} detail={`${analytics?.tasks?.done ?? summary.done} completed`} icon="T" />
+          <StatCard label="Overdue" value={analytics?.tasks?.overdue ?? 0} detail={`${analytics?.tasks?.in_progress ?? summary.in_progress} currently in progress`} icon="↗" />
         </section>
       ) : (
         <section className="stat-grid user-stat-grid" aria-label="Your task statistics">

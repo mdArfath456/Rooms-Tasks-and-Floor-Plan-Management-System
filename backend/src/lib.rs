@@ -4,7 +4,7 @@ use argon2::{
 };
 use axum::{
     Json, Router,
-    extract::{FromRef, Path, State},
+    extract::{FromRef, Path, Query, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -34,6 +34,8 @@ pub struct Claims {
     pub sub: String,
     pub role: String,
     pub exp: usize,
+    #[serde(default)]
+    pub token_version: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,11 +131,31 @@ fn verify_password(password: &str, hash: &str) -> bool {
         .is_some()
 }
 
-fn encode_token(user_id: &str, role: &str, secret: &str) -> Result<String, ApiError> {
+fn validate_password_policy(password: &str) -> Result<(), ApiError> {
+    let weak = [
+        "password", "12345678", "qwerty123", "admin123", "letmein",
+    ];
+    let lowercase = password.to_lowercase();
+    let strong = password.len() >= 12
+        && password.chars().any(|c| c.is_ascii_uppercase())
+        && password.chars().any(|c| c.is_ascii_lowercase())
+        && password.chars().any(|c| c.is_ascii_digit())
+        && !weak.iter().any(|candidate| lowercase.contains(candidate));
+    if strong {
+        Ok(())
+    } else {
+        Err(ApiError::bad(
+            "Password must be at least 12 characters and include uppercase, lowercase, and numeric characters",
+        ))
+    }
+}
+
+fn encode_token(user_id: &str, role: &str, token_version: &str, secret: &str) -> Result<String, ApiError> {
     let claims = Claims {
         sub: user_id.to_string(),
         role: role.to_string(),
         exp: (chrono::Utc::now() + chrono::Duration::hours(24)).timestamp() as usize,
+        token_version: token_version.to_string(),
     };
     encode(
         &Header::default(),
@@ -159,12 +181,28 @@ fn authenticate(headers: &HeaderMap, secret: &str) -> Result<Claims, ApiError> {
 }
 
 async fn require_user(db: &Pool<Sqlite>, claims: &Claims) -> Result<UserRow, ApiError> {
-    sqlx::query_as::<_, UserRow>("SELECT id, username, password_hash, role, assigned_seat_id, created_at, updated_at FROM users WHERE id = ?")
+    let user = sqlx::query_as::<_, UserRow>("SELECT id, username, password_hash, role, assigned_seat_id, created_at, updated_at FROM users WHERE id = ?")
         .bind(&claims.sub)
         .fetch_optional(db)
         .await
         .map_err(|_| ApiError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "DATABASE_ERROR", message: "Database operation failed".into() })?
-        .ok_or_else(|| ApiError::unauthorized("Authenticated user no longer exists"))
+        .ok_or_else(|| ApiError::unauthorized("Authenticated user no longer exists"))?;
+    let is_active = sqlx::query_scalar::<_, i64>("SELECT is_active FROM users WHERE id=?")
+        .bind(&user.id)
+        .fetch_optional(db)
+        .await
+        .unwrap_or(Some(1))
+        .unwrap_or(1);
+    if is_active != 1 {
+        return Err(ApiError::unauthorized("This account has been deactivated"));
+    }
+    if !claims.token_version.is_empty() && claims.token_version != user.updated_at {
+        return Err(ApiError::unauthorized("Authentication session has been revoked"));
+    }
+    if claims.role != user.role {
+        return Err(ApiError::unauthorized("Authentication role has changed"));
+    }
+    Ok(user)
 }
 
 fn require_admin(user: &UserRow) -> Result<(), ApiError> {
@@ -207,10 +245,21 @@ async fn login(
         .await
         .map_err(|_| ApiError { status: StatusCode::INTERNAL_SERVER_ERROR, code: "DATABASE_ERROR", message: "Database operation failed".into() })?
         .ok_or_else(|| ApiError::unauthorized("Invalid username or password"))?;
+    let is_active = sqlx::query_scalar::<_, i64>(
+        "SELECT is_active FROM users WHERE id=?",
+    )
+    .bind(&user.id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap_or(Some(1))
+    .unwrap_or(1);
+    if is_active != 1 {
+        return Err(ApiError::unauthorized("This account has been deactivated"));
+    }
     if !verify_password(&input.password, &user.password_hash) {
         return Err(ApiError::unauthorized("Invalid username or password"));
     }
-    let token = encode_token(&user.id, &user.role, &state.jwt_secret)?;
+    let token = encode_token(&user.id, &user.role, &user.updated_at, &state.jwt_secret)?;
     Ok(ok(
         "Login successful",
         serde_json::json!({
@@ -681,6 +730,14 @@ async fn assign_user(
         code: "DATABASE_ERROR",
         message: "Database operation failed".into(),
     })?;
+    create_notification(
+        &state.db,
+        &input.user_id,
+        "Seat assignment changed",
+        "An administrator assigned you to a new workspace seat.",
+        "/floor-plan",
+    ).await;
+    log_activity(&state.db, Some(&admin.id), "seat.assigned", "seat", Some(&seat_id), &input.user_id).await;
     Ok(ok(
         "User assigned to seat",
         serde_json::json!({"seat_id":seat_id,"user_id":input.user_id}),
@@ -715,6 +772,16 @@ struct TaskInput {
     assigned_table_id: Option<String>,
     #[serde(default)]
     assigned_seat_id: Option<String>,
+    #[serde(default = "default_task_priority")]
+    priority: String,
+    #[serde(default)]
+    due_date: Option<String>,
+    #[serde(default)]
+    team_id: Option<String>,
+}
+
+fn default_task_priority() -> String {
+    "medium".to_string()
 }
 
 async fn validate_task_assignment(db: &Pool<Sqlite>, input: &TaskInput) -> Result<(), ApiError> {
@@ -781,10 +848,24 @@ async fn create_task(
             "A task must use exactly one assignment target",
         ));
     }
+    if !matches!(input.priority.as_str(), "low" | "medium" | "high" | "urgent") {
+        return Err(ApiError::bad("Priority must be low, medium, high, or urgent"));
+    }
+    if let Some(team_id) = input.team_id.as_deref() {
+        let exists = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM teams WHERE id=?")
+            .bind(team_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(0);
+        if exists == 0 {
+            return Err(ApiError::bad("Invalid team"));
+        }
+    }
     let id = Uuid::new_v4().to_string();
-    sqlx::query("INSERT INTO tasks (id,room_id,title,description,status,assignment_type,assigned_table_id,assigned_seat_id,created_by) VALUES (?,?,?,?, 'todo', ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO tasks (id,room_id,title,description,status,assignment_type,assigned_table_id,assigned_seat_id,created_by,priority,due_date,team_id) VALUES (?,?,?,?, 'todo', ?, ?, ?, ?, ?, ?, ?)")
         .bind(&id).bind(&input.room_id).bind(&input.title).bind(&input.description)
         .bind(&input.assignment_type).bind(&input.assigned_table_id).bind(&input.assigned_seat_id).bind(&admin.id)
+        .bind(&input.priority).bind(&input.due_date).bind(&input.team_id)
         .execute(&state.db).await.map_err(|_|ApiError::bad("Invalid task assignment"))?;
     let task=sqlx::query_as::<_,TaskRow>("SELECT id,room_id,title,description,status,assignment_type,assigned_table_id,assigned_seat_id,created_by,created_at,updated_at FROM tasks WHERE id=?")
         .bind(id).fetch_one(&state.db).await.map_err(|_|ApiError{status:StatusCode::INTERNAL_SERVER_ERROR,code:"DATABASE_ERROR",message:"Database operation failed".into()})?;
@@ -1640,6 +1721,13 @@ struct UserListRow {
     username: String,
     role: String,
     assigned_seat_id: Option<String>,
+    full_name: String,
+    email: Option<String>,
+    department: String,
+    team_id: Option<String>,
+    is_active: i64,
+    phone: String,
+    avatar_initials: String,
 }
 
 async fn list_users(
@@ -1652,7 +1740,7 @@ async fn list_users(
         return Err(ApiError::forbidden("Admin access is required"));
     }
     let users = sqlx::query_as::<_, UserListRow>(
-        "SELECT id,username,role,assigned_seat_id FROM users ORDER BY username",
+        "SELECT id,username,role,assigned_seat_id,full_name,email,department,team_id,is_active,phone,avatar_initials FROM users ORDER BY username",
     )
     .fetch_all(&state.db)
     .await
@@ -1664,6 +1752,394 @@ async fn list_users(
     Ok(ok("Users retrieved", users))
 }
 
+#[derive(Deserialize, Validate)]
+struct CreateUserInput {
+    #[validate(length(min = 1, max = 100))]
+    username: String,
+    #[validate(length(min = 8, max = 128))]
+    password: String,
+    #[serde(default)]
+    full_name: String,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    department: String,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    team_id: Option<String>,
+    #[serde(default)]
+    assigned_seat_id: Option<String>,
+}
+
+async fn log_activity(db: &Pool<Sqlite>, actor_id: Option<&str>, action: &str, entity_type: &str, entity_id: Option<&str>, context: &str) {
+    let _ = sqlx::query(
+        "INSERT INTO activity_logs (id,actor_id,action,entity_type,entity_id,context) VALUES (?,?,?,?,?,?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(actor_id)
+    .bind(action)
+    .bind(entity_type)
+    .bind(entity_id)
+    .bind(context)
+    .execute(db)
+    .await;
+}
+
+async fn create_notification(db: &Pool<Sqlite>, user_id: &str, title: &str, message: &str, link: &str) {
+    let _ = sqlx::query(
+        "INSERT INTO notifications (id,user_id,title,message,link) VALUES (?,?,?,?,?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(user_id)
+    .bind(title)
+    .bind(message)
+    .bind(link)
+    .execute(db)
+    .await;
+}
+
+async fn create_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<CreateUserInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let admin = require_user(&state.db, &claims).await?;
+    require_admin(&admin)?;
+    input.validate().map_err(|_| ApiError::bad("Invalid user details"))?;
+    validate_password_policy(&input.password)?;
+    if input.role != "admin" && input.role != "user" {
+        return Err(ApiError::bad("Role must be admin or user"));
+    }
+    if sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users WHERE username=?")
+        .bind(&input.username).fetch_one(&state.db).await.unwrap_or(0) > 0
+    {
+        return Err(ApiError::bad("Username already exists"));
+    }
+    if let Some(email) = input.email.as_deref() {
+        if sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users WHERE email=?")
+            .bind(email).fetch_one(&state.db).await.unwrap_or(0) > 0
+        {
+            return Err(ApiError::bad("Email already exists"));
+        }
+    }
+    if let Some(seat_id) = input.assigned_seat_id.as_deref() {
+        let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users WHERE assigned_seat_id=?")
+            .bind(seat_id).fetch_one(&state.db).await.unwrap_or(0);
+        if count > 0 {
+            return Err(ApiError::bad("Seat is already assigned"));
+        }
+    }
+    let id = Uuid::new_v4().to_string();
+    let password_hash = hash_password(&input.password).map_err(|_| ApiError::bad("Password hashing failed"))?;
+    let initials = input.full_name.split_whitespace().take(2).filter_map(|p| p.chars().next()).collect::<String>().to_uppercase();
+    sqlx::query(
+        "INSERT INTO users (id,username,password_hash,role,assigned_seat_id,full_name,email,department,team_id,is_active,avatar_initials) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    )
+    .bind(&id).bind(&input.username).bind(password_hash).bind(&input.role)
+    .bind(&input.assigned_seat_id).bind(&input.full_name).bind(&input.email)
+    .bind(&input.department).bind(&input.team_id).bind(1).bind(initials)
+    .execute(&state.db).await.map_err(|_| ApiError::bad("Could not create user"))?;
+    log_activity(&state.db, Some(&admin.id), "user.created", "user", Some(&id), &input.username).await;
+    Ok(ok("User created", serde_json::json!({"id": id, "username": input.username, "role": input.role, "is_active": true})))
+}
+
+#[derive(Deserialize, Validate)]
+struct UpdateUserInput {
+    #[validate(length(min = 1, max = 100))]
+    full_name: String,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    department: String,
+    #[serde(default)]
+    team_id: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    is_active: Option<bool>,
+}
+
+async fn update_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+    Json(input): Json<UpdateUserInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let admin = require_user(&state.db, &claims).await?;
+    require_admin(&admin)?;
+    input.validate().map_err(|_| ApiError::bad("Invalid user details"))?;
+    if let Some(role) = input.role.as_deref() {
+        if role != "admin" && role != "user" {
+            return Err(ApiError::bad("Role must be admin or user"));
+        }
+    }
+    if let Some(email) = input.email.as_deref() {
+        let duplicate = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users WHERE email=? AND id<>?")
+            .bind(email).bind(&user_id).fetch_one(&state.db).await.unwrap_or(0);
+        if duplicate > 0 {
+            return Err(ApiError::bad("Email already exists"));
+        }
+    }
+    let initials = input.full_name.split_whitespace().take(2).filter_map(|p| p.chars().next()).collect::<String>().to_uppercase();
+    let active = input.is_active.unwrap_or(true);
+    sqlx::query(
+        "UPDATE users SET full_name=?,email=?,department=?,team_id=?,role=COALESCE(?,role),is_active=?,avatar_initials=?,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?",
+    )
+    .bind(&input.full_name).bind(&input.email).bind(&input.department).bind(&input.team_id)
+    .bind(&input.role).bind(if active {1} else {0}).bind(initials).bind(&user_id)
+    .execute(&state.db).await.map_err(|_| ApiError { status: StatusCode::INTERNAL_SERVER_ERROR, code:"DATABASE_ERROR", message:"Database operation failed".into() })?;
+    log_activity(&state.db, Some(&admin.id), "user.updated", "user", Some(&user_id), &input.full_name).await;
+    Ok(ok("User updated", serde_json::json!({"id": user_id})))
+}
+
+#[derive(Deserialize, Validate)]
+struct ResetPasswordInput {
+    #[validate(length(min = 8, max = 128))]
+    password: String,
+}
+
+async fn reset_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+    Json(input): Json<ResetPasswordInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let admin = require_user(&state.db, &claims).await?;
+    require_admin(&admin)?;
+    input.validate().map_err(|_| ApiError::bad("Password must be 8 to 128 characters"))?;
+    validate_password_policy(&input.password)?;
+    let hash = hash_password(&input.password).map_err(|_| ApiError::bad("Password hashing failed"))?;
+    let result = sqlx::query("UPDATE users SET password_hash=?,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?")
+        .bind(hash).bind(&user_id).execute(&state.db).await.map_err(|_| ApiError::bad("Could not reset password"))?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::not_found("User not found"));
+    }
+    log_activity(&state.db, Some(&admin.id), "user.password_reset", "user", Some(&user_id), "").await;
+    Ok(ok("Password reset successfully", serde_json::json!({})))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct OccupancyRoom {
+    id: String,
+    name: String,
+    identifier: String,
+    total_seats: i64,
+    occupied_seats: i64,
+    available_seats: i64,
+    occupancy_percentage: i64,
+}
+
+async fn occupancy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let user = require_user(&state.db, &claims).await?;
+    require_admin(&user)?;
+    let total_rooms = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM rooms").fetch_one(&state.db).await.unwrap_or(0);
+    let total_seats = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM seats").fetch_one(&state.db).await.unwrap_or(0);
+    let occupied_seats = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users WHERE assigned_seat_id IS NOT NULL").fetch_one(&state.db).await.unwrap_or(0);
+    let available = (total_seats - occupied_seats).max(0);
+    let percentage = if total_seats == 0 {0} else {occupied_seats * 100 / total_seats};
+    let rooms = sqlx::query_as::<_, (String,String)>("SELECT id,name FROM rooms ORDER BY name").fetch_all(&state.db).await.unwrap_or_default();
+    let mut room_stats = Vec::new();
+    for (id,name) in rooms {
+        let total = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM seats s JOIN tables t ON t.id=s.table_id WHERE t.room_id=?").bind(&id).fetch_one(&state.db).await.unwrap_or(0);
+        let occupied = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users u JOIN seats s ON s.id=u.assigned_seat_id JOIN tables t ON t.id=s.table_id WHERE t.room_id=?").bind(&id).fetch_one(&state.db).await.unwrap_or(0);
+        let pct = if total == 0 {0} else {occupied * 100 / total};
+        room_stats.push(OccupancyRoom { id: id.clone(), name, identifier: id, total_seats: total, occupied_seats: occupied, available_seats: (total-occupied).max(0), occupancy_percentage:pct });
+    }
+    Ok(ok("Occupancy retrieved", serde_json::json!({
+        "total_rooms": total_rooms,
+        "total_seats": total_seats,
+        "occupied_seats": occupied_seats,
+        "available_seats": available,
+        "occupancy_percentage": percentage,
+        "rooms": room_stats
+    })))
+}
+
+#[derive(Deserialize)]
+struct SearchInput { q: String }
+
+async fn global_search(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(input): Query<SearchInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let user = require_user(&state.db, &claims).await?;
+    let term = format!("%{}%", input.q.trim());
+    let mut employees = Vec::new();
+    if user.role == "admin" {
+        employees = sqlx::query_as::<_, (String,String,String,String,String)>(
+            "SELECT id,username,COALESCE(full_name,''),COALESCE(department,''),role FROM users WHERE username LIKE ? OR full_name LIKE ? OR department LIKE ? LIMIT 20"
+        ).bind(&term).bind(&term).bind(&term).fetch_all(&state.db).await.unwrap_or_default();
+    }
+    let rooms = if user.role == "admin" {
+        sqlx::query_as::<_, (String,String,String)>("SELECT id,name,COALESCE(description,'') FROM rooms WHERE name LIKE ? OR id LIKE ? LIMIT 20").bind(&term).bind(&term).fetch_all(&state.db).await.unwrap_or_default()
+    } else {
+        sqlx::query_as::<_, (String,String,String)>("SELECT DISTINCT r.id,r.name,r.description FROM rooms r JOIN tables t ON t.room_id=r.id JOIN seats s ON s.table_id=t.id WHERE s.id=? AND (r.name LIKE ? OR r.id LIKE ?) LIMIT 20").bind(&user.assigned_seat_id).bind(&term).bind(&term).fetch_all(&state.db).await.unwrap_or_default()
+    };
+    let tasks = if user.role == "admin" {
+        sqlx::query_as::<_, (String,String,String,String)>("SELECT id,title,status,priority FROM tasks WHERE title LIKE ? OR description LIKE ? LIMIT 20").bind(&term).bind(&term).fetch_all(&state.db).await.unwrap_or_default()
+    } else {
+        sqlx::query_as::<_, (String,String,String,String)>(
+            "SELECT t.id,t.title,t.status,t.priority FROM tasks t LEFT JOIN tables tt ON tt.id=t.assigned_table_id WHERE (t.title LIKE ? OR t.description LIKE ?) AND ((t.assignment_type='seat' AND t.assigned_seat_id=?) OR (t.assignment_type='table' AND tt.id=(SELECT table_id FROM seats WHERE id=?))) LIMIT 20"
+        ).bind(&term).bind(&term).bind(&user.assigned_seat_id).bind(&user.assigned_seat_id).fetch_all(&state.db).await.unwrap_or_default()
+    };
+    let teams = sqlx::query_as::<_, (String,String,String)>("SELECT id,name,COALESCE(description,'') FROM teams WHERE name LIKE ? OR description LIKE ? LIMIT 20").bind(&term).bind(&term).fetch_all(&state.db).await.unwrap_or_default();
+    Ok(ok("Search results", serde_json::json!({
+        "employees": employees,
+        "rooms": rooms,
+        "tasks": tasks,
+        "teams": teams
+    })))
+}
+
+#[derive(Deserialize, Validate)]
+struct TeamInput {
+    #[validate(length(min = 1, max = 100))]
+    name: String,
+    #[serde(default)]
+    #[validate(length(max = 1000))]
+    description: String,
+}
+
+async fn list_teams(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let user = require_user(&state.db, &claims).await?;
+    require_admin(&user)?;
+    let teams = sqlx::query_as::<_, (String,String,String,String,String)>(
+        "SELECT id,name,description,created_at,updated_at FROM teams ORDER BY name"
+    ).fetch_all(&state.db).await.map_err(|_| ApiError { status:StatusCode::INTERNAL_SERVER_ERROR, code:"DATABASE_ERROR", message:"Database operation failed".into() })?;
+    Ok(ok("Teams retrieved", teams))
+}
+
+async fn create_team(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<TeamInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let admin = require_user(&state.db, &claims).await?;
+    require_admin(&admin)?;
+    input.validate().map_err(|_| ApiError::bad("Invalid team details"))?;
+    let id = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO teams (id,name,description) VALUES (?,?,?)")
+        .bind(&id).bind(&input.name).bind(&input.description)
+        .execute(&state.db).await.map_err(|_| ApiError::bad("Team name already exists"))?;
+    log_activity(&state.db, Some(&admin.id), "team.created", "team", Some(&id), &input.name).await;
+    Ok(ok("Team created", serde_json::json!({"id":id,"name":input.name,"description":input.description})))
+}
+
+async fn update_team(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(team_id): Path<String>,
+    Json(input): Json<TeamInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let admin = require_user(&state.db, &claims).await?;
+    require_admin(&admin)?;
+    input.validate().map_err(|_| ApiError::bad("Invalid team details"))?;
+    let result = sqlx::query("UPDATE teams SET name=?,description=?,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?")
+        .bind(&input.name).bind(&input.description).bind(&team_id).execute(&state.db).await.map_err(|_| ApiError::bad("Could not update team"))?;
+    if result.rows_affected() == 0 { return Err(ApiError::not_found("Team not found")); }
+    log_activity(&state.db, Some(&admin.id), "team.updated", "team", Some(&team_id), &input.name).await;
+    Ok(ok("Team updated", serde_json::json!({"id":team_id,"name":input.name,"description":input.description})))
+}
+
+async fn delete_team(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(team_id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let admin = require_user(&state.db, &claims).await?;
+    require_admin(&admin)?;
+    let mut tx = state.db.begin().await.map_err(|_| ApiError {status:StatusCode::INTERNAL_SERVER_ERROR,code:"DATABASE_ERROR",message:"Database operation failed".into()})?;
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users WHERE team_id=?")
+        .bind(&team_id).fetch_one(&mut *tx).await.unwrap_or(0);
+    if count > 0 { return Err(ApiError::bad("Cannot delete a team with assigned members")); }
+    let result = sqlx::query("DELETE FROM teams WHERE id=?").bind(&team_id).execute(&mut *tx).await.map_err(|_| ApiError::bad("Could not delete team"))?;
+    if result.rows_affected() == 0 { return Err(ApiError::not_found("Team not found")); }
+    tx.commit().await.map_err(|_| ApiError {status:StatusCode::INTERNAL_SERVER_ERROR,code:"DATABASE_ERROR",message:"Database operation failed".into()})?;
+    log_activity(&state.db, Some(&admin.id), "team.deleted", "team", Some(&team_id), "").await;
+    Ok(ok("Team deleted", serde_json::json!({})))
+}
+
+async fn notifications(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let user = require_user(&state.db, &claims).await?;
+    let rows = sqlx::query_as::<_, (String,String,String,String,i64,String)>(
+        "SELECT id,title,message,link,is_read,created_at FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100"
+    ).bind(&user.id).fetch_all(&state.db).await.map_err(|_| ApiError {status:StatusCode::INTERNAL_SERVER_ERROR,code:"DATABASE_ERROR",message:"Database operation failed".into()})?;
+    Ok(ok("Notifications retrieved", rows))
+}
+
+async fn mark_notifications_read(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let user = require_user(&state.db, &claims).await?;
+    sqlx::query("UPDATE notifications SET is_read=1 WHERE user_id=?")
+        .bind(&user.id).execute(&state.db).await.map_err(|_| ApiError {status:StatusCode::INTERNAL_SERVER_ERROR,code:"DATABASE_ERROR",message:"Database operation failed".into()})?;
+    Ok(ok("Notifications marked read", serde_json::json!({})))
+}
+
+async fn activity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let user = require_user(&state.db, &claims).await?;
+    require_admin(&user)?;
+    let rows = sqlx::query_as::<_, (String,Option<String>,String,String,Option<String>,String,String)>(
+        "SELECT id,actor_id,action,entity_type,entity_id,context,created_at FROM activity_logs ORDER BY created_at DESC LIMIT 200"
+    ).fetch_all(&state.db).await.map_err(|_| ApiError {status:StatusCode::INTERNAL_SERVER_ERROR,code:"DATABASE_ERROR",message:"Database operation failed".into()})?;
+    Ok(ok("Activity retrieved", rows))
+}
+
+async fn analytics(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let claims = authenticate(&headers, &state.jwt_secret)?;
+    let user = require_user(&state.db, &claims).await?;
+    require_admin(&user)?;
+    let total_tasks = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM tasks").fetch_one(&state.db).await.unwrap_or(0);
+    let todo = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM tasks WHERE status='todo'").fetch_one(&state.db).await.unwrap_or(0);
+    let in_progress = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM tasks WHERE status='in_progress'").fetch_one(&state.db).await.unwrap_or(0);
+    let done = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM tasks WHERE status='done'").fetch_one(&state.db).await.unwrap_or(0);
+    let overdue = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM tasks WHERE status<>'done' AND due_date IS NOT NULL AND due_date<strftime('%Y-%m-%d','now')").fetch_one(&state.db).await.unwrap_or(0);
+    let employees = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users WHERE role='user'").fetch_one(&state.db).await.unwrap_or(0);
+    let rooms = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM rooms").fetch_one(&state.db).await.unwrap_or(0);
+    let tables = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM tables").fetch_one(&state.db).await.unwrap_or(0);
+    let seats = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM seats").fetch_one(&state.db).await.unwrap_or(0);
+    let occupied = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users WHERE assigned_seat_id IS NOT NULL").fetch_one(&state.db).await.unwrap_or(0);
+    Ok(ok("Analytics retrieved", serde_json::json!({
+        "employees": employees,
+        "rooms": rooms,
+        "tables": tables,
+        "seats": seats,
+        "occupied_seats": occupied,
+        "available_seats": (seats-occupied).max(0),
+        "tasks": {"total":total_tasks,"todo":todo,"in_progress":in_progress,"done":done,"overdue":overdue}
+    })))
+}
+
 async fn health() -> impl IntoResponse {
     ok("OK", serde_json::json!({ "status": "ok" }))
 }
@@ -1673,12 +2149,21 @@ fn normalize_origin(value: &str) -> &str {
 }
 
 fn parse_allowed_origins(raw: Option<&str>) -> Vec<String> {
-    raw.unwrap_or("")
-        .split(',')
+    let raw = raw.unwrap_or("").trim();
+    let mut origins: Vec<String> = raw.split(',')
         .map(normalize_origin)
         .filter(|origin| !origin.is_empty())
         .map(|origin| origin.to_ascii_lowercase())
-        .collect()
+        .collect();
+    for local_origin in [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ] {
+        if !origins.iter().any(|origin| origin == local_origin) {
+            origins.push(local_origin.to_string());
+        }
+    }
+    origins
 }
 
 fn origin_matches(origin: &str, patterns: &[String]) -> bool {
@@ -1762,6 +2247,25 @@ async fn insert_or_ignore_user(
 }
 
 pub async fn seed_database(db: &Pool<Sqlite>) -> Result<(), String> {
+    let admin_password = std::env::var("SEED_ADMIN_PASSWORD")
+        .map_err(|_| "SEED_ADMIN_PASSWORD is required when seeding".to_string())?;
+    let user1_password = std::env::var("SEED_USER1_PASSWORD")
+        .map_err(|_| "SEED_USER1_PASSWORD is required when seeding".to_string())?;
+    let user2_password = std::env::var("SEED_USER2_PASSWORD")
+        .map_err(|_| "SEED_USER2_PASSWORD is required when seeding".to_string())?;
+    for (name, password) in [
+        ("SEED_ADMIN_PASSWORD", admin_password.as_str()),
+        ("SEED_USER1_PASSWORD", user1_password.as_str()),
+        ("SEED_USER2_PASSWORD", user2_password.as_str()),
+    ] {
+        if password.len() < 12
+            || !password.chars().any(|c| c.is_ascii_uppercase())
+            || !password.chars().any(|c| c.is_ascii_lowercase())
+            || !password.chars().any(|c| c.is_ascii_digit())
+        {
+            return Err(format!("{name} must contain at least 12 characters, uppercase, lowercase, and numeric characters"));
+        }
+    }
     let mut tx = db.begin().await.map_err(|e| e.to_string())?;
 
     sqlx::query("INSERT OR IGNORE INTO rooms (id,name,description) VALUES ('room-a','Room A','Seeded project room')")
@@ -1805,12 +2309,12 @@ pub async fn seed_database(db: &Pool<Sqlite>) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
 
-    insert_or_ignore_user(&mut tx, "admin-id", "admin", "Admin123!", "admin", None).await?;
+    insert_or_ignore_user(&mut tx, "admin-id", "admin", &admin_password, "admin", None).await?;
     insert_or_ignore_user(
         &mut tx,
         "user1-id",
         "user1",
-        "User123!",
+        &user1_password,
         "user",
         Some("seat-a1"),
     )
@@ -1819,7 +2323,7 @@ pub async fn seed_database(db: &Pool<Sqlite>) -> Result<(), String> {
         &mut tx,
         "user2-id",
         "user2",
-        "User123!",
+        &user2_password,
         "user",
         Some("seat-b1"),
     )
@@ -1859,7 +2363,17 @@ pub fn app_router_with_cors(state: AppState, allowed_origins: Option<&str>) -> R
         .route("/api/me", get(me))
         .route("/api/me/tasks", get(me_tasks))
         .route("/api/me/rooms", get(me_rooms))
-        .route("/api/users", get(list_users))
+        .route("/api/users", get(list_users).post(create_user))
+        .route("/api/users/{user_id}", put(update_user))
+        .route("/api/users/{user_id}/reset-password", post(reset_password))
+        .route("/api/occupancy", get(occupancy))
+        .route("/api/search", get(global_search))
+        .route("/api/teams", get(list_teams).post(create_team))
+        .route("/api/teams/{team_id}", put(update_team).delete(delete_team))
+        .route("/api/notifications", get(notifications))
+        .route("/api/notifications/read", post(mark_notifications_read))
+        .route("/api/activity", get(activity))
+        .route("/api/analytics", get(analytics))
         .route("/api/rooms", post(create_room).get(list_rooms))
         .route(
             "/api/rooms/{room_id}",

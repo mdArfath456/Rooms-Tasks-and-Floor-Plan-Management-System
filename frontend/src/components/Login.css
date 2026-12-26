@@ -7,6 +7,11 @@
 .login-form { display: grid; gap: 9px; }
 .login-form label { margin-top: 5px; font-size: 12px; font-weight: 650; }
 .login-form input { min-height: 44px; }
+.password-field { position: relative; }
+.password-field input { padding-right: 44px; }
+.password-toggle { position: absolute; right: 5px; top: 50%; display: grid; width: 34px; height: 34px; place-items: center; transform: translateY(-50%); color: #64748b; background: transparent; border: 0; border-radius: 7px; }
+.password-toggle:hover { color: #334155; background: #f1f5f9; }
+.password-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .login-submit { width: 100%; margin-top: 10px; min-height: 43px; }
 .login-footnote { margin: 21px 0 0; color: #94a3b8; font-size: 11px; line-height: 1.5; text-align: center; }
 @media (max-width: 480px) { .login-panel { padding: 28px 22px; } }

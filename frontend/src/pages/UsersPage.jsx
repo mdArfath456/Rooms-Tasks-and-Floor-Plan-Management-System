@@ -66,7 +66,7 @@ export default function UsersPage() {
       </div>
       {error && <div className="alert alert-error" role="alert">{error}</div>}
       {notice && <div className="alert alert-success" role="status">{notice}</div>}
-      <div className="alert alert-info"><strong>Account provisioning</strong><span>User accounts are managed outside this API. This screen only lists existing accounts and assigns their seats.</span></div>
+      <div className="alert alert-info"><strong>Account management</strong><span>Create accounts with Quick Create. This screen lists employees and manages seat assignments.</span></div>
       <section className="panel users-panel">
         <div className="panel-heading"><div><h2>Team members</h2><p>Choose an available seat for each user.</p></div></div>
         {loading ? <LoadingState label="Loading team and seat assignments..." /> : regularUsers.length === 0 ? (

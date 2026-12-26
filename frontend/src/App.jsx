@@ -21,16 +21,23 @@ import RoomsPage from "./pages/RoomsPage.jsx";
 import TasksPage from "./pages/TasksPage.jsx";
 import TaskDetails from "./pages/TaskDetails.jsx";
 import UsersPage from "./pages/UsersPage.jsx";
+import OccupancyPage from "./pages/OccupancyPage.jsx";
+import TeamsPage from "./pages/TeamsPage.jsx";
+import NotificationsPage from "./pages/NotificationsPage.jsx";
+import RoomflowHeader from "./components/RoomflowHeader.jsx";
 import "./styles.css";
 
 const ADMIN_LINKS = [
   { to: "/dashboard", label: "Dashboard", icon: "dashboard" },
+  { to: "/occupancy", label: "Occupancy", icon: "floor" },
   { to: "/floor-plan", label: "Floor plan", icon: "floor" },
   { to: "/kanban", label: "Kanban board", icon: "kanban" },
   { to: "/rooms", label: "Rooms", icon: "rooms" },
   { to: "/tables-seats", label: "Tables & seats", icon: "floor" },
   { to: "/tasks", label: "Task management", icon: "tasks" },
   { to: "/users", label: "User management", icon: "users" },
+  { to: "/teams", label: "Teams", icon: "users" },
+  { to: "/notifications", label: "Notifications", icon: "tasks" },
 ];
 
 const USER_LINKS = [
@@ -129,7 +136,7 @@ function WorkspaceLayout() {
       <aside className="sidebar">
         <Link className="sidebar-brand" to="/dashboard">
           <span className="brand-mark brand-mark-small">R</span>
-          <span><strong>Rooms</strong><small>Workspace</small></span>
+          <span><strong>ROOMFLOW</strong><small>Smart workspace</small></span>
         </Link>
         <p className="nav-caption">WORKSPACE</p>
         <nav className="side-nav" aria-label="Main navigation">
@@ -151,28 +158,7 @@ function WorkspaceLayout() {
         </div>
       </aside>
       <div className="workspace-main">
-        <header className="topbar">
-          <div className="mobile-brand"><span className="brand-mark brand-mark-small">R</span><strong>Rooms</strong></div>
-          <div className="topbar-context">
-            <span className="context-label">Current room</span>
-            <select
-              aria-label="Select room"
-              value={roomId}
-              onChange={(event) => changeRoom(event.target.value)}
-              disabled={roomsLoading || rooms.length === 0}
-            >
-              {rooms.length === 0 && <option value="">No rooms available</option>}
-              {rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
-            </select>
-          </div>
-          <div className="topbar-user">
-            <div className="user-avatar">{user.username.slice(0, 1).toUpperCase()}</div>
-            <div><strong>{user.username}</strong><small>{user.role === "admin" ? "Administrator" : "Team member"}</small></div>
-          </div>
-          <button className="icon-button mobile-logout" onClick={handleLogout} aria-label="Log out" title="Log out">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7" /></svg>
-          </button>
-        </header>
+        <RoomflowHeader rooms={rooms} roomId={roomId} changeRoom={changeRoom} roomsLoading={roomsLoading} />
         <nav className="mobile-nav" aria-label="Mobile navigation">
           {links.map((link) => <Link key={link.to} className={activePath === link.to ? "mobile-nav-active" : ""} to={link.to}>{link.label}</Link>)}
         </nav>
@@ -206,7 +192,10 @@ function RoutedApp() {
             <Route path="tables-seats" element={<RoomsPage seatingOnly />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="users" element={<UsersPage />} />
+            <Route path="occupancy" element={<OccupancyPage />} />
+            <Route path="teams" element={<TeamsPage />} />
           </Route>
+          <Route path="notifications" element={<NotificationsPage />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to={loading ? "/login" : "/dashboard"} replace />} />
